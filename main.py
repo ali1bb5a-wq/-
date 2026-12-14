@@ -61,36 +61,22 @@ def fetch_internal_proxies():
           "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
           "http://",
       ),
-      (
-          "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-          "http://",
-      ),
-      (
-          "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt",
-          "socks4://",
-      ),
   ]
   for url, prefix in urls:
     try:
-      response = requests.get(url, timeout=4)
+      response = requests.get(url, timeout=3)
       if response.status_code == 200:
-        lines = response.text.splitlines()
-        for line in lines:
+        for line in response.text.splitlines():
           p = line.strip()
           if p:
-            if "://" in p:
-              internal_proxies.append(p)
-            else:
-              internal_proxies.append(f"{prefix}{p}")
+            internal_proxies.append(p if "://" in p else f"{prefix}{p}")
     except:
       continue
   return list(set(internal_proxies))
 
 
 def load_proxies(filename="gx1gx1.txt"):
-  # سحب داخلي تلقائي بالكامل بدون أي ملف
-  proxies = fetch_internal_proxies()
-  return list(set(proxies))
+  return fetch_internal_proxies()
 
 
 def get_random_proxy(proxies):
@@ -141,8 +127,9 @@ stats = {
     "ok": 0,
     "error": 0,
     "proxies_count": 0,
-    "last_ip": "Internal Auto",
+    "last_ip": "Ready",
     "last_phone": "-",
+    "active": False,
 }
 stats_lock = threading.Lock()
 
@@ -916,7 +903,7 @@ foreign_langs = [
 
 
 @st.cache_resource
-def get_shared_stop_event():
+def get_stop_event():
   return threading.Event()
 
 
@@ -999,7 +986,7 @@ def run_streamlit_app():
       unsafe_allow_html=True,
   )
 
-  stop_event = get_shared_stop_event()
+  stop_event = get_stop_event()
 
   mode_label = st.selectbox(
       "🎯 Target Mode",
@@ -1025,27 +1012,37 @@ def run_streamlit_app():
 
   threads_count = st.slider("⚡ Threads", min_value=1, max_value=120, value=100)
 
-  col1, col2 = st.columns(2)
+  col1, col2, col3 = st.columns(3)
   start_clicked = col1.button("🔥 START")
   stop_clicked = col2.button("🛑 STOP")
+  refresh_clicked = col3.button("🔄 REFRESH")
 
   if stop_clicked:
     stop_event.set()
+    with stats_lock:
+      stats["active"] = False
 
   if start_clicked:
     stop_event.set()
-    time.sleep(0.1)
+    time.sleep(0.05)
     stop_event.clear()
 
-    proxies_list = load_proxies()
     with stats_lock:
       stats["ok"] = 0
       stats["error"] = 0
-      stats["proxies_count"] = len(proxies_list)
-      stats["last_ip"] = "Internal Pool Active"
+      stats["proxies_count"] = 0
+      stats["last_ip"] = "Fetching Internal Proxies..."
       stats["last_phone"] = f"{country_code}{number}"
+      stats["active"] = True
 
     def run_pool():
+      proxies_list = load_proxies()
+      with stats_lock:
+        stats["proxies_count"] = len(proxies_list)
+        stats["last_ip"] = (
+            "Internal Pool Active" if proxies_list else "Direct Core"
+        )
+
       with ThreadPoolExecutor(max_workers=threads_count) as executor:
         for _ in range(threads_count):
           if stop_event.is_set():
@@ -1060,6 +1057,9 @@ def run_streamlit_app():
               stop_event,
           )
 
+      with stats_lock:
+        stats["active"] = False
+
     threading.Thread(target=run_pool, daemon=True).start()
 
   with stats_lock:
@@ -1068,20 +1068,17 @@ def run_streamlit_app():
     p_cnt = stats["proxies_count"]
     l_ip = stats["last_ip"]
     l_ph = stats["last_phone"]
+    is_act = stats["active"]
 
   st.markdown(
       f"""
         <div class="abyss-box">
             <div>✅ <b>Success:</b> {ok_now} &nbsp;|&nbsp; ❌ <b>Failed:</b> {err_now} &nbsp;|&nbsp; 🌐 <b>Internal Proxies:</b> {p_cnt}</div>
-            <div style="margin-top:6px;">📱 <b>Target:</b> {l_ph} &nbsp;|&nbsp; ⚡ <b>Node:</b> {l_ip}</div>
+            <div style="margin-top:6px;">📱 <b>Target:</b> {l_ph} &nbsp;|&nbsp; ⚡ <b>Node:</b> {l_ip} &nbsp;|&nbsp; 🔥 <b>Status:</b> {'RUNNING' if is_act else 'IDLE'}</div>
         </div>
         """,
       unsafe_allow_html=True,
   )
-
-  if not stop_event.is_set() and (ok_now > 0 or err_now > 0 or p_cnt > 0):
-    time.sleep(1)
-    st.rerun()
 
 
 def is_running_under_streamlit():
